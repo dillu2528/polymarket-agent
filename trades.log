@@ -1,0 +1,135 @@
+2026-04-28 12:21:16,730 [INFO] HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 401 Unauthorized"
+2026-04-28 12:21:16,731 [ERROR] AI analysis error: Error code: 401 - {'type': 'error', 'error': {'type': 'authentication_error', 'message': 'invalid x-api-key'}, 'request_id': 'req_011CaWiFSv2Aq1g7MTsXGb4J'}
+2026-04-28 12:26:43,183 [INFO] HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 401 Unauthorized"
+2026-04-28 12:26:43,186 [ERROR] AI analysis error: Error code: 401 - {'type': 'error', 'error': {'type': 'authentication_error', 'message': 'invalid x-api-key'}, 'request_id': 'req_011CaWifWsZqkiqtpNcmc6mc'}
+2026-04-28 12:28:57,531 [INFO] HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 400 Bad Request"
+2026-04-28 12:28:57,532 [ERROR] AI analysis error: Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', 'message': 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.'}, 'request_id': 'req_011CaWiqQvQij4ZdMtwR4po1'}
+2026-04-28 12:33:47,948 [INFO] HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 400 Bad Request"
+2026-04-28 12:33:47,949 [ERROR] AI analysis error: Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', 'message': 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.'}, 'request_id': 'req_011CaWjCpyMWTgqFyM8qkVyf'}
+2026-04-28 12:40:50,161 [ERROR] AI analysis error: 404 Client Error: Not Found for url: https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=AIzaSyACCk9_EtJ3Ies-1RgDWz-hZYF09QeRtNk
+2026-04-28 12:41:40,278 [ERROR] AI analysis error: 429 Client Error: Too Many Requests for url: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=AIzaSyACCk9_EtJ3Ies-1RgDWz-hZYF09QeRtNk
+2026-04-28 12:44:35,873 [ERROR] AI analysis error: 429 Client Error: Too Many Requests for url: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=AIzaSyACCk9_EtJ3Ies-1RgDWz-hZYF09QeRtNk
+2026-04-28 12:44:49,987 [ERROR] AI analysis error: 429 Client Error: Too Many Requests for url: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=AIzaSyACCk9_EtJ3Ies-1RgDWz-hZYF09QeRtNk
+2026-04-28 12:46:09,948 [ERROR] AI analysis error: 429 Client Error: Too Many Requests for url: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=AIzaSyACCk9_EtJ3Ies-1RgDWz-hZYF09QeRtNk
+2026-04-28 12:47:31,768 [ERROR] AI analysis error: 400 Client Error: Bad Request for url: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=AIzaSyBoadQiu4NTPaxi6FHaOiIat72hOlpUcZ8
+2026-04-30 12:00:29,812 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:00:29,998 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:00:29,999 [INFO]   [DRY RUN] BUY_NO 10.005 shares @ 0.9995 ($10.00)
+2026-04-30 12:00:30,160 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:00:30,161 [INFO]   [DRY RUN] BUY_NO 20.01 shares @ 0.9995 ($20.00)
+2026-04-30 12:00:30,325 [WARNING] Book fetch failed 0: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=0
+2026-04-30 12:00:30,326 [INFO]   [DRY RUN] BUY_NO 15.0225 shares @ 0.9985 ($15.00)
+2026-04-30 12:00:30,494 [WARNING] Book fetch failed 2: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=2
+2026-04-30 12:00:30,495 [INFO]   [DRY RUN] BUY_NO 25.0376 shares @ 0.9985 ($25.00)
+2026-04-30 12:01:38,013 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:01:38,210 [WARNING] Book fetch failed 9: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=9
+2026-04-30 12:01:38,211 [INFO]   [DRY RUN] BUY_NO 20.2737 shares @ 0.9865 ($20.00)
+2026-04-30 12:01:38,376 [WARNING] Book fetch failed 0: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=0
+2026-04-30 12:01:38,377 [INFO]   [DRY RUN] BUY_NO 869.5652 shares @ 0.0345 ($30.00)
+2026-04-30 12:01:38,538 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:01:38,539 [INFO]   [DRY RUN] BUY_NO 40.02 shares @ 0.9995 ($40.00)
+2026-04-30 12:01:38,697 [WARNING] Book fetch failed 6: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=6
+2026-04-30 12:01:38,697 [INFO]   [DRY RUN] BUY_NO 15.0527 shares @ 0.9965 ($15.00)
+2026-04-30 12:01:38,860 [WARNING] Book fetch failed 2: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=2
+2026-04-30 12:04:41,284 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:04:41,451 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:04:41,613 [WARNING] Book fetch failed 9: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=9
+2026-04-30 12:04:41,773 [WARNING] Book fetch failed 0: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=0
+2026-04-30 12:04:41,931 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:04:42,092 [WARNING] Book fetch failed 0: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=0
+2026-04-30 12:04:42,258 [WARNING] Book fetch failed 6: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=6
+2026-04-30 12:04:42,422 [WARNING] Book fetch failed 2: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=2
+2026-04-30 12:07:43,795 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:07:43,965 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:07:44,127 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:07:44,292 [WARNING] Book fetch failed 0: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=0
+2026-04-30 12:07:44,456 [WARNING] Book fetch failed 2: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=2
+2026-04-30 12:10:46,401 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:10:46,586 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:10:46,782 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:10:46,967 [WARNING] Book fetch failed 0: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=0
+2026-04-30 12:10:47,128 [WARNING] Book fetch failed 2: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=2
+2026-04-30 12:13:49,351 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:13:49,527 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:13:49,689 [WARNING] Book fetch failed 9: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=9
+2026-04-30 12:13:49,875 [WARNING] Book fetch failed 0: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=0
+2026-04-30 12:13:50,039 [WARNING] Book fetch failed 8: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=8
+2026-04-30 12:13:50,204 [WARNING] Book fetch failed 0: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=0
+2026-04-30 12:13:50,370 [WARNING] Book fetch failed 6: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=6
+2026-04-30 12:13:50,542 [WARNING] Book fetch failed 2: 404 Client Error: Not Found for url: https://clob.polymarket.com/book?token_id=2
+2026-04-30 12:15:38,868 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:15:40,087 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:16:20,374 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:16:21,254 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:18:03,881 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:18:04,785 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:22:26,708 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:22:27,615 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:24:53,552 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:24:54,609 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:28:47,202 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:28:48,706 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:28:48,893 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:28:49,054 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:28:49,219 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:31:49,927 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:31:50,733 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:31:50,900 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:31:51,166 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:31:51,331 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:34:51,745 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:34:52,550 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:34:52,718 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:34:52,886 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:36:19,576 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:36:20,618 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:39:21,455 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:39:22,447 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:42:26,403 [INFO] Found 8 BTC markets out of 100 total
+2026-04-30 12:42:27,739 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:42:27,919 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:42:28,082 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:42:28,245 [INFO]   [DRY RUN] BUY_YES 50.025 shares @ 0.9995 ($50.00)
+2026-04-30 12:43:41,821 [INFO] Fetched 100 markets
+2026-04-30 12:43:42,002 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 413 Payload Too Large"
+2026-04-30 12:43:42,002 [ERROR] AI analysis error: Error code: 413 - {'error': {'message': 'Request too large for model `llama-3.3-70b-versatile` in organization `org_01kqat97dyevvrf275s48896va` service tier `on_demand` on tokens per minute (TPM): Limit 12000, Requested 15803, please reduce your message size and try again. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}
+2026-04-30 12:45:07,727 [INFO] Fetched 30 markets
+2026-04-30 12:45:09,948 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:45:10,134 [INFO]   [DRY RUN] BUY_NO 10.015 shares @ 0.9985 ($10.00)
+2026-04-30 12:45:10,296 [INFO]   [DRY RUN] BUY_NO 5333.3333 shares @ 0.0015 ($8.00)
+2026-04-30 12:45:10,465 [INFO]   [DRY RUN] BUY_YES 370.3704 shares @ 0.0135 ($5.00)
+2026-04-30 12:45:10,626 [INFO]   [DRY RUN] BUY_Vitality 22.5352 shares @ 0.3550 ($8.00)
+2026-04-30 12:45:10,790 [INFO]   [DRY RUN] BUY_Yes 7.6336 shares @ 0.6550 ($5.00)
+2026-04-30 12:47:47,664 [INFO] Fetched 30 markets
+2026-04-30 12:47:49,802 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:47:49,991 [INFO]   [DRY RUN] BUY_NO 10.015 shares @ 0.9985 ($10.00)
+2026-04-30 12:47:50,165 [INFO]   [DRY RUN] BUY_NO 5333.3333 shares @ 0.0015 ($8.00)
+2026-04-30 12:47:50,325 [INFO]   [DRY RUN] BUY_YES 370.3704 shares @ 0.0135 ($5.00)
+2026-04-30 12:47:50,484 [INFO]   [DRY RUN] BUY_Vitality 64.8649 shares @ 0.1850 ($12.00)
+2026-04-30 12:47:50,647 [INFO]   [DRY RUN] BUY_Over 16.4948 shares @ 0.4850 ($8.00)
+2026-04-30 12:49:56,658 [INFO] Fetched 30 markets
+2026-04-30 12:49:58,729 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:49:58,916 [INFO]   [DRY RUN] BUY_NO 10.4712 shares @ 0.9550 ($10.00)
+2026-04-30 12:49:59,076 [INFO]   [DRY RUN] BUY_NO 12.2137 shares @ 0.6550 ($8.00)
+2026-04-30 12:49:59,245 [INFO]   [DRY RUN] BUY_NO 7.8431 shares @ 0.7650 ($6.00)
+2026-04-30 12:52:59,558 [INFO] Fetched 30 markets
+2026-04-30 12:53:01,522 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:56:02,775 [INFO] Fetched 30 markets
+2026-04-30 12:56:04,621 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 12:59:05,750 [INFO] Fetched 30 markets
+2026-04-30 12:59:07,722 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 13:02:08,869 [INFO] Fetched 30 markets
+2026-04-30 13:02:11,185 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 13:17:17,053 [INFO] Fetched 30 markets
+2026-04-30 13:17:18,545 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 13:20:19,523 [INFO] Fetched 30 markets
+2026-04-30 13:20:21,012 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 13:23:21,974 [INFO] Fetched 30 markets
+2026-04-30 13:23:22,027 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 429 Too Many Requests"
+2026-04-30 13:23:22,028 [ERROR] AI analysis error: Error code: 429 - {'error': {'message': 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_01kqat97dyevvrf275s48896va` service tier `on_demand` on tokens per day (TPD): Limit 100000, Used 99791, Requested 5430. Please try again in 1h15m10.943999999s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}
+2026-04-30 13:26:22,322 [INFO] Fetched 30 markets
+2026-04-30 13:26:22,373 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 429 Too Many Requests"
+2026-04-30 13:26:22,373 [ERROR] AI analysis error: Error code: 429 - {'error': {'message': 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_01kqat97dyevvrf275s48896va` service tier `on_demand` on tokens per day (TPD): Limit 100000, Used 99582, Requested 5434. Please try again in 1h12m13.824s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}
+2026-04-30 13:29:22,633 [INFO] Fetched 30 markets
+2026-04-30 13:29:22,682 [INFO] HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 429 Too Many Requests"
+2026-04-30 13:29:22,682 [ERROR] AI analysis error: Error code: 429 - {'error': {'message': 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_01kqat97dyevvrf275s48896va` service tier `on_demand` on tokens per day (TPD): Limit 100000, Used 99374, Requested 5434. Please try again in 1h9m14.112s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}

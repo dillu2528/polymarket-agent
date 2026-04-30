@@ -1,0 +1,211 @@
+{
+  "open_positions": [
+    {
+      "market_id": "2036399",
+      "question": "US x Iran ceasefire",
+      "action": "BUY_NO",
+      "price": 0.9985,
+      "size": 10.0,
+      "opened_at": "2026-04-30T19:47:49.991981+00:00",
+      "category": "politics"
+    },
+    {
+      "market_id": "2002497",
+      "question": "Israel x Hezbollah Ceasefire",
+      "action": "BUY_NO",
+      "price": 0.0015,
+      "size": 8.0,
+      "opened_at": "2026-04-30T19:47:50.165751+00:00",
+      "category": "politics"
+    },
+    {
+      "market_id": "573655",
+      "question": "Bitcoin $150k by June 30",
+      "action": "BUY_YES",
+      "price": 0.0135,
+      "size": 5.0,
+      "opened_at": "2026-04-30T19:47:50.325591+00:00",
+      "category": "crypto"
+    },
+    {
+      "market_id": "2119173",
+      "question": "Vitality vs G2",
+      "action": "BUY_Vitality",
+      "price": 0.185,
+      "size": 12.0,
+      "opened_at": "2026-04-30T19:47:50.485013+00:00",
+      "category": "sports"
+    },
+    {
+      "market_id": "2102862",
+      "question": "Nuggets vs Timberwolves Over 224.5",
+      "action": "BUY_Over",
+      "price": 0.485,
+      "size": 8.0,
+      "opened_at": "2026-04-30T19:47:50.647995+00:00",
+      "category": "sports"
+    },
+    {
+      "market_id": "2112039",
+      "question": "Cobolli vs Zverev",
+      "action": "BUY_NO",
+      "price": 0.955,
+      "size": 10.0,
+      "opened_at": "2026-04-30T19:49:58.916340+00:00",
+      "category": "sports"
+    },
+    {
+      "market_id": "2007812",
+      "question": "SC Braga win",
+      "action": "BUY_NO",
+      "price": 0.655,
+      "size": 8.0,
+      "opened_at": "2026-04-30T19:49:59.076653+00:00",
+      "category": "sports"
+    },
+    {
+      "market_id": "2007814",
+      "question": "SC Freiburg win",
+      "action": "BUY_NO",
+      "price": 0.765,
+      "size": 6.0,
+      "opened_at": "2026-04-30T19:49:59.246050+00:00",
+      "category": "sports"
+    }
+  ],
+  "trade_history": [
+    {
+      "ts": "2026-04-30T19:47:49.991981+00:00",
+      "market_id": "2036399",
+      "question": "US x Iran ceasefire",
+      "action": "BUY_NO",
+      "price": 0.9985,
+      "size_usdc": 10.0,
+      "shares": 10.015,
+      "confidence": 0.8,
+      "edge": 0.05,
+      "reasoning": "Given the current geopolitical tensions, a ceasefire extension is unlikely. The market price of 0.9985 for 'No' is too high, indicating a potential mispricing.",
+      "status": "DRY_RUN",
+      "dry_run": true,
+      "category": "politics",
+      "btc_price": 76411.0
+    },
+    {
+      "ts": "2026-04-30T19:47:50.165751+00:00",
+      "market_id": "2002497",
+      "question": "Israel x Hezbollah Ceasefire",
+      "action": "BUY_NO",
+      "price": 0.0015,
+      "size_usdc": 8.0,
+      "shares": 5333.3333,
+      "confidence": 0.7,
+      "edge": 0.04,
+      "reasoning": "The Israel-Hezbollah conflict is complex, and a ceasefire extension is uncertain. The market price of 0.9985 for 'No' may be too high, presenting a trading opportunity.",
+      "status": "DRY_RUN",
+      "dry_run": true,
+      "category": "politics",
+      "btc_price": 76411.0
+    },
+    {
+      "ts": "2026-04-30T19:47:50.325591+00:00",
+      "market_id": "573655",
+      "question": "Bitcoin $150k by June 30",
+      "action": "BUY_YES",
+      "price": 0.0135,
+      "size_usdc": 5.0,
+      "shares": 370.3704,
+      "confidence": 0.65,
+      "edge": 0.035,
+      "reasoning": "Bitcoin's price has been increasing, and the market price of 0.0135 for 'Yes' may be undervaluing the possibility of reaching $150k by June 30.",
+      "status": "DRY_RUN",
+      "dry_run": true,
+      "category": "crypto",
+      "btc_price": 76411.0
+    },
+    {
+      "ts": "2026-04-30T19:47:50.485013+00:00",
+      "market_id": "2119173",
+      "question": "Vitality vs G2",
+      "action": "BUY_Vitality",
+      "price": 0.185,
+      "size_usdc": 12.0,
+      "shares": 64.8649,
+      "confidence": 0.75,
+      "edge": 0.06,
+      "reasoning": "Vitality has a strong team and a good track record, making their market price of 0.815 a potential buy opportunity.",
+      "status": "DRY_RUN",
+      "dry_run": true,
+      "category": "sports",
+      "btc_price": 76411.0
+    },
+    {
+      "ts": "2026-04-30T19:47:50.647995+00:00",
+      "market_id": "2102862",
+      "question": "Nuggets vs Timberwolves Over 224.5",
+      "action": "BUY_Over",
+      "price": 0.485,
+      "size_usdc": 8.0,
+      "shares": 16.4948,
+      "confidence": 0.7,
+      "edge": 0.04,
+      "reasoning": "Both teams have high-scoring offenses, making the over 224.5 a potentially good bet at a market price of 0.515.",
+      "status": "DRY_RUN",
+      "dry_run": true,
+      "category": "sports",
+      "btc_price": 76411.0
+    },
+    {
+      "ts": "2026-04-30T19:49:58.916340+00:00",
+      "market_id": "2112039",
+      "question": "Cobolli vs Zverev",
+      "action": "BUY_NO",
+      "price": 0.955,
+      "size_usdc": 10.0,
+      "shares": 10.4712,
+      "confidence": 0.8,
+      "edge": 0.1,
+      "reasoning": "Zverev is a strong favorite and Cobolli is a significant underdog, the current price does not reflect this disparity.",
+      "status": "DRY_RUN",
+      "dry_run": true,
+      "category": "sports",
+      "btc_price": 76424.0
+    },
+    {
+      "ts": "2026-04-30T19:49:59.076653+00:00",
+      "market_id": "2007812",
+      "question": "SC Braga win",
+      "action": "BUY_NO",
+      "price": 0.655,
+      "size_usdc": 8.0,
+      "shares": 12.2137,
+      "confidence": 0.75,
+      "edge": 0.06,
+      "reasoning": "SC Braga's opponent has a higher chance of winning, the current price is too high for a Braga win.",
+      "status": "DRY_RUN",
+      "dry_run": true,
+      "category": "sports",
+      "btc_price": 76424.0
+    },
+    {
+      "ts": "2026-04-30T19:49:59.246050+00:00",
+      "market_id": "2007814",
+      "question": "SC Freiburg win",
+      "action": "BUY_NO",
+      "price": 0.765,
+      "size_usdc": 6.0,
+      "shares": 7.8431,
+      "confidence": 0.7,
+      "edge": 0.05,
+      "reasoning": "SC Freiburg's opponent has a higher chance of winning, the current price is too high for a Freiburg win.",
+      "status": "DRY_RUN",
+      "dry_run": true,
+      "category": "sports",
+      "btc_price": 76424.0
+    }
+  ],
+  "daily": {
+    "date": "2026-04-30",
+    "loss": 0.0,
+    "trades": 8
+  }
+}
