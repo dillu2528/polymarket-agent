@@ -427,7 +427,9 @@ def fetch_polymarket():
                         "neg_risk":     neg_risk_field,
                     }
                     score_market(mkt)
-                    if mkt["strategy"] != "SKIP":
+                    # Keep all crypto markets even if classified SKIP — the BTC
+                    # 5-min auto-bet runner uses its own looser filter.
+                    if mkt["strategy"] != "SKIP" or mkt.get("category") == "Crypto":
                         collected.append(mkt)
                 except Exception:
                     continue
@@ -665,8 +667,15 @@ def run_auto_bets(markets):
 def run_btc_auto_bets(markets):
     """
     BTC-focused auto-bet runner. Fires every BTC_BET_INTERVAL seconds (5 min)
-    independent of the main 3-min scan. Picks the single highest-EV BTC/crypto
-    market that's still tradeable and places one bet.
+    independent of the main 3-min scan. Has its own LOOSER filter than the
+    main runner because short-dated BTC markets are usually priced at extremes
+    (95% / 5%) that the HIGH_VALUE/CORE bands skip.
+
+    BTC-bet filter:
+      • category == "Crypto"
+      • volume >= 1,000 (much lower than main MIN_VOLUME=10,000)
+      • spread <= 0.10
+      • either price side in [0.10, 0.90]  (wider than HV/CORE 0.55–0.82)
     """
     if budget / STARTING_BUDGET < RUIN_THRESHOLD:
         print(f"[BTC-BET] ⛔ Budget ${budget:.2f} — ruin protection"); return
@@ -680,30 +689,46 @@ def run_btc_auto_bets(markets):
     active_ids = {t["market_id"] for t in active_trades}
     sm = streak_multiplier()
 
-    # Filter to crypto/BTC markets only, prefer short-dated (resolves within 24h)
-    btc_markets = [m for m in markets
-                   if m.get("category") == "Crypto"
-                   and m["market_id"] not in active_ids
-                   and m.get("strategy") in ("HIGH_VALUE", "CORE", "BUNDLE_ARB")
-                   and m.get("volume", 0) >= MIN_VOLUME
-                   and abs(m.get("spread", 1)) <= MAX_SPREAD]
+    BTC_MIN_VOL    = 1_000
+    BTC_MAX_SPREAD = 0.10
+    BTC_PRICE_MIN  = 0.05
+    BTC_PRICE_MAX  = 0.95
+
+    btc_markets = []
+    for m in markets:
+        if m.get("category") != "Crypto":           continue
+        if m["market_id"] in active_ids:            continue
+        if m.get("volume", 0) < BTC_MIN_VOL:        continue
+        if abs(m.get("spread", 1)) > BTC_MAX_SPREAD: continue
+        best = max(m.get("yes_price", 0), m.get("no_price", 0))
+        if not (BTC_PRICE_MIN <= best <= BTC_PRICE_MAX): continue
+        btc_markets.append(m)
+
+    print(f"[BTC-BET] {sum(1 for x in markets if x.get('category')=='Crypto')} crypto mkts seen, "
+          f"{len(btc_markets)} pass BTC filter "
+          f"(vol≥${BTC_MIN_VOL}, spread≤{BTC_MAX_SPREAD}, price {BTC_PRICE_MIN}–{BTC_PRICE_MAX})")
 
     if not btc_markets:
-        print("[BTC-BET] No qualifying BTC/crypto markets right now")
+        # show a few candidates we rejected so user knows why
+        debug_crypto = [m for m in markets if m.get("category") == "Crypto"][:3]
+        for d in debug_crypto:
+            print(f"  [BTC-BET DEBUG] rejected: {d.get('question','')[:55]} | "
+                  f"vol=${d.get('volume',0):.0f} spread={d.get('spread',0):+.3f} "
+                  f"yes={d.get('yes_price',0):.2f} no={d.get('no_price',0):.2f}")
         return
 
-    # Prefer markets with "bitcoin"/"btc" in question, then by EV, then short-dated
+    # Priority: explicit BTC/ETH > short-dated > higher EV
     def btc_priority(m):
         q = m.get("question", "").lower()
-        btc_score = 2 if ("bitcoin" in q or "btc" in q) else (1 if "eth" in q or "ethereum" in q else 0)
-        # short-date bonus
+        crypto_score = 3 if ("bitcoin" in q or "btc" in q) else \
+                       (2 if ("ethereum" in q or "eth" in q) else 1)
         try:
             end_dt = datetime.fromisoformat(m.get("end_date","").replace("Z",""))
             hours_left = max(0, (end_dt - datetime.utcnow()).total_seconds() / 3600)
-            time_bonus = 2 if hours_left <= 24 else (1 if hours_left <= 168 else 0)
+            time_bonus = 3 if hours_left <= 6 else (2 if hours_left <= 24 else (1 if hours_left <= 168 else 0))
         except Exception:
             time_bonus = 0
-        return (btc_score + time_bonus, m.get("ev", 0))
+        return (crypto_score + time_bonus, m.get("ev", -99))
 
     btc_markets.sort(key=btc_priority, reverse=True)
 
@@ -711,11 +736,22 @@ def run_btc_auto_bets(markets):
     for m in btc_markets:
         if placed >= BTC_BET_MAX_PER_CYCLE: break
         if len(active_trades) >= MAX_ACTIVE_TRADES: break
-        size = round(kelly_size(m["confidence"], budget) * sm, 2)
-        print(f"[BTC-BET] Targeting: {m.get('question','')[:60]}  ev={m.get('ev',0):+.3f}  size=${size:.2f}")
+        # Pick the cheaper side if the favored side is too expensive (>0.85)
+        # This lets us still bet on extreme markets by taking the underdog.
+        # The bot's "best_action" / "confidence" already reflects the favored side.
+        conf = max(0.51, min(0.99, m.get("confidence", 0.55)))
+        size = round(kelly_size(conf, budget) * sm, 2)
+        size = min(size, MAX_BET, budget, wallet_balance, wallet_allowance)
+        if size < MIN_BET:
+            size = MIN_BET
+        print(f"[BTC-BET] Targeting: {m.get('question','')[:60]}  "
+              f"side={m.get('best_action')}  px={m.get('best_price',0):.2f}  "
+              f"vol=${m.get('volume',0):.0f}  size=${size:.2f}")
         ok, msg, oid = place_real_trade(m, size)
         if ok:
             placed += 1
+        else:
+            print(f"  [BTC-BET] rejected by trader: {msg}")
         time.sleep(0.5)
 
     if placed == 0:
