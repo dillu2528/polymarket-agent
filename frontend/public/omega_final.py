@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 """
-Polymarket REAL Live Trader — $12 Budget
-═════════════════════════════════════════
-Places ACTUAL trades on Polymarket using your wallet.
-Uses the official py-clob-client SDK on Polygon network.
+Polymarket REAL Live Trader — $12 Budget   (CLOB V2)
+═════════════════════════════════════════════════════
+Places ACTUAL trades on Polymarket using your wallet via the official
+py-clob-client-v2 SDK on Polygon mainnet.
 
-FIXED in this version:
-  • neg_risk flag is now detected per-market (Gamma `negRisk`) AND via
-    client.get_neg_risk(token_id) as a fallback, then passed into
-    PartialCreateOrderOptions when signing the order. This is the #1 cause
-    of the `order_version_mismatch` 400 error.
-  • tick_size is now detected per-market via client.get_tick_size(token_id)
-    so non-default tick sizes (0.001, 0.0001, 0.1) don't break signing.
-  • Order signature type now correctly defaults to 1 (POLY_PROXY) when the
-    Polymarket account is a deposit/Magic.link account (balance sig type 3),
-    instead of defaulting to 0 (EOA) which produced invalid signatures.
-  • Retry-on-mismatch safety net: if the first signed order is rejected with
-    order_version_mismatch, the bot retries the same order with the opposite
-    neg_risk flag before giving up.
+WHY V2: In late April 2026 Polymarket migrated to "CLOB V2" with new
+exchange contracts (e.g. 0xE111180000d2663C0091e4f400237545B87B996B). The
+old `py-clob-client` package signs orders for the V1 exchange and the
+V2 matching engine rejects every order with `order_version_mismatch`.
+This file uses `py-clob-client-v2` which signs against the new contracts.
 
-IMPORTANT: This uses REAL money. Start with $12 USDC. Read setup below.
+Setup:
+  1. pip install py-clob-client-v2 flask requests python-dotenv
+  2. .env file in same folder:
+        POLY_PRIVATE_KEY=0xYOUR_KEY
+        POLY_FUNDER_ADDRESS=0xYOUR_POLYMARKET_DEPOSIT_ADDRESS
+        POLY_SIG_TYPE=3      # 3 = POLY_1271 deposit wallet (Magic.link)
+        POLY_DEBUG_BALANCE=1
+  3. python3 polymarket_real_trader.py
+  4. Open http://localhost:5010
 """
 
 import os, time, json, re, math, threading, requests, subprocess, sys, platform
@@ -27,50 +27,52 @@ from datetime import datetime
 from collections import deque
 from flask import Flask, jsonify, request as freq
 
-# ── Official Polymarket SDK — auto-install if missing ─────────────
+# ── Auto-install py-clob-client-v2 if missing ─────────────────────
 def _ensure_sdk():
     try:
-        from py_clob_client.client import ClobClient  # noqa
+        from py_clob_client_v2 import ClobClient  # noqa
         return True
     except ImportError:
-        print("[SETUP] py-clob-client not found. Installing...")
-        install_methods = [
-            [sys.executable, "-m", "pip", "install", "py-clob-client", "-q"],
-            [sys.executable, "-m", "pip", "install", "py-clob-client", "-q",
-             "--break-system-packages"],
-            ["pip3", "install", "py-clob-client", "--user", "-q"],
-            ["pip3", "install", "py-clob-client", "-q", "--break-system-packages"],
-        ]
-        for method in install_methods:
+        print("[SETUP] py-clob-client-v2 not found. Installing...")
+        for method in [
+            [sys.executable, "-m", "pip", "install", "py-clob-client-v2", "-q"],
+            [sys.executable, "-m", "pip", "install", "py-clob-client-v2", "-q", "--break-system-packages"],
+            ["pip3", "install", "py-clob-client-v2", "--user", "-q"],
+            ["pip3", "install", "py-clob-client-v2", "-q", "--break-system-packages"],
+        ]:
             try:
                 subprocess.check_call(method, stderr=subprocess.DEVNULL)
                 import importlib
                 importlib.invalidate_caches()
-                from py_clob_client.client import ClobClient  # noqa
-                print("[SETUP] ✅ py-clob-client installed successfully")
+                from py_clob_client_v2 import ClobClient  # noqa
+                print("[SETUP] ✅ py-clob-client-v2 installed")
                 return True
             except Exception:
                 continue
         print("\n" + "═"*60)
-        print("  ❌ Could not auto-install py-clob-client")
-        print("  Install manually then restart, e.g.:")
+        print("  ❌ Could not auto-install py-clob-client-v2")
         if platform.system() == "Darwin":
-            print("    pip3 install py-clob-client --break-system-packages")
+            print("    pip3 install py-clob-client-v2 --break-system-packages")
         else:
-            print("    pip install py-clob-client")
+            print("    pip install py-clob-client-v2")
         print("═"*60 + "\n")
         sys.exit(1)
 
 _ensure_sdk()
 
-from py_clob_client.client import ClobClient
-from py_clob_client.clob_types import (
-    MarketOrderArgs, OrderType,
-    OpenOrderParams, TradeParams, BalanceAllowanceParams, AssetType,
+from py_clob_client_v2 import (
+    ClobClient,
+    ApiCreds,
+    MarketOrderArgs,
+    OrderType,
     PartialCreateOrderOptions,
+    BalanceAllowanceParams,
+    AssetType,
+    OpenOrderParams,
+    TradeParams,
+    Side,
+    SignatureTypeV2,
 )
-from py_clob_client.order_builder.constants import BUY
-SDK_AVAILABLE = True
 
 try:
     from dotenv import load_dotenv
@@ -83,28 +85,22 @@ except ImportError:
 # ══════════════════════════════════════════════════════════════════
 PRIVATE_KEY    = os.getenv("POLY_PRIVATE_KEY", "")
 FUNDER_ADDRESS = os.getenv("POLY_FUNDER_ADDRESS", "")
-# Balance lookup signature type. For newer Polymarket deposit-wallet (Magic.link
-# email login) accounts this is 3 (POLY_1271). Older direct EOA/proxy accounts
-# may need 0, 1, or 2.
+# 0=EOA · 1=POLY_PROXY (Magic.link old) · 2=POLY_GNOSIS_SAFE · 3=POLY_1271 (deposit wallet, modern Magic.link)
 SIGNATURE_TYPE = int(os.getenv("POLY_SIG_TYPE", "3"))
-
-# Order signing signature type. The order-signing SDK only supports 0, 1, 2.
-#   0 = EOA / MetaMask
-#   1 = POLY_PROXY  (email / Magic.link  — newer Polymarket deposit wallets)
-#   2 = POLY_GNOSIS_SAFE (older browser proxy / Gnosis Safe)
-# When SIGNATURE_TYPE=3 (POLY_1271 deposit wallet) the correct *order* signing
-# type is almost always 1 (POLY_PROXY). It used to default to 2 here which
-# caused `invalid signature` / `order_version_mismatch` for Magic.link accounts.
-ORDER_SIGNATURE_TYPE = int(os.getenv(
-    "POLY_ORDER_SIG_TYPE",
-    "1" if SIGNATURE_TYPE == 3 else str(SIGNATURE_TYPE),
-))
 BALANCE_ASSET_TYPE = os.getenv("POLY_BALANCE_ASSET_TYPE", "COLLATERAL").upper()
 DEBUG_BALANCE  = os.getenv("POLY_DEBUG_BALANCE", "1").lower() in ("1", "true", "yes")
 
-CLOB_HOST      = "https://clob.polymarket.com"
+CLOB_HOST      = os.getenv("CLOB_API_URL", "https://clob.polymarket.com")
 GAMMA_API      = "https://gamma-api.polymarket.com"
-CHAIN_ID       = 137   # Polygon mainnet
+CHAIN_ID       = int(os.getenv("CHAIN_ID", "137"))   # 137 = Polygon mainnet
+
+# Map int → SignatureTypeV2 enum.
+_SIG_TYPE_MAP = {
+    0: SignatureTypeV2.EOA,
+    1: SignatureTypeV2.POLY_PROXY,
+    2: SignatureTypeV2.POLY_GNOSIS_SAFE,
+    3: SignatureTypeV2.POLY_1271,
+}
 
 # ══════════════════════════════════════════════════════════════════
 #  TRADING CONFIG
@@ -130,8 +126,8 @@ KELLY_FRACTION     = 0.25
 
 RUIN_THRESHOLD     = 0.70
 MAX_DAILY_LOSS     = 3.0
-# ══════════════════════════════════════════════════════════════════
 
+# ── State ─────────────────────────────────────────────────────────
 budget         = STARTING_BUDGET
 active_trades  = []
 trade_history  = []
@@ -147,23 +143,21 @@ state_lock     = threading.Lock()
 result_ring    = deque(maxlen=20)
 clob_client    = None
 
-# Per-token cache for neg_risk and tick_size to avoid hammering the API.
-_neg_risk_cache  = {}
 _tick_size_cache = {}
 
 live_btc = {"price": None, "change": None, "high": None, "low": None, "updated": None}
 BINANCE_TICKER = "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT"
 
 # ══════════════════════════════════════════════════════════════════
-#  WALLET CONNECTION
+#  WALLET
 # ══════════════════════════════════════════════════════════════════
 
 def _signature_type_name(sig_type):
     return {
         0: "EOA / MetaMask",
-        1: "POLY_PROXY (email / Magic.link)",
+        1: "POLY_PROXY (older email/Magic.link)",
         2: "POLY_GNOSIS_SAFE (browser proxy)",
-        3: "POLY_1271 (deposit-wallet balance)",
+        3: "POLY_1271 (deposit wallet · modern Magic.link)",
     }.get(sig_type, f"unknown:{sig_type}")
 
 
@@ -176,35 +170,24 @@ def _as_usd_amount(value):
         return 0.0
 
 
-def _balance_params():
-    asset = AssetType.CONDITIONAL if BALANCE_ASSET_TYPE == "CONDITIONAL" else AssetType.COLLATERAL
-    return BalanceAllowanceParams(asset_type=asset, signature_type=SIGNATURE_TYPE)
-
-
 def _parse_wallet_allowance(balance_response, readable_balance):
-    """
-    Newer deposit-wallet responses expose `allowances` as a dict keyed by
-    Polymarket exchange contract addresses with max-uint256 approvals. Cap the
-    bot-usable allowance at the readable pUSD balance in that case.
-    """
     if not isinstance(balance_response, dict):
         return 0.0
     allowances = balance_response.get("allowances")
     if isinstance(allowances, dict) and allowances:
-        parsed_values = []
         for raw_value in allowances.values():
             try:
-                parsed_values.append(int(str(raw_value)))
+                if int(str(raw_value)) > 0:
+                    return float(readable_balance)
             except (TypeError, ValueError):
                 continue
-        if any(value > 0 for value in parsed_values):
-            return float(readable_balance)
     return _as_usd_amount(balance_response.get("allowance", 0))
 
 
 def _refresh_balance_allowance(client, verbose=False):
     global wallet_balance, wallet_allowance, wallet_balance_raw, wallet_status
-    params = _balance_params()
+    asset = AssetType.CONDITIONAL if BALANCE_ASSET_TYPE == "CONDITIONAL" else AssetType.COLLATERAL
+    params = BalanceAllowanceParams(asset_type=asset)
     try:
         update_fn = getattr(client, "update_balance_allowance", None)
         if callable(update_fn):
@@ -233,51 +216,58 @@ def _refresh_balance_allowance(client, verbose=False):
 
 
 def connect_wallet():
+    """
+    Two-step V2 connect:
+      1. Bootstrap a no-creds client to derive API creds (L1 wallet sig).
+      2. Create the real client with API creds + signature_type + funder.
+    """
     global clob_client, wallet_status, api_status
-    if not SDK_AVAILABLE:
-        wallet_status = "sdk_error"
-        return None
+
     if not PRIVATE_KEY:
         wallet_status = "no_private_key"
-        print("[WALLET] ❌ No private key set. Add POLY_PRIVATE_KEY to .env file")
-        return None
+        print("[WALLET] ❌ POLY_PRIVATE_KEY missing in .env"); return None
     if not FUNDER_ADDRESS:
         wallet_status = "no_funder_address"
-        print("[WALLET] ❌ No funder/deposit wallet address set. Add POLY_FUNDER_ADDRESS to .env file")
-        return None
+        print("[WALLET] ❌ POLY_FUNDER_ADDRESS missing in .env"); return None
+    if SIGNATURE_TYPE not in _SIG_TYPE_MAP:
+        wallet_status = f"bad_sig_type:{SIGNATURE_TYPE}"
+        print(f"[WALLET] ❌ POLY_SIG_TYPE={SIGNATURE_TYPE} not in 0/1/2/3"); return None
+
+    sig_enum = _SIG_TYPE_MAP[SIGNATURE_TYPE]
+    sig_name = _signature_type_name(SIGNATURE_TYPE)
 
     try:
-        sig_type_name = _signature_type_name(SIGNATURE_TYPE)
-        order_sig_type_name = _signature_type_name(ORDER_SIGNATURE_TYPE)
-        print(f"[WALLET] Connecting to Polymarket... (balance sig: {sig_type_name}, "
-              f"order sig: {order_sig_type_name}, funder: {FUNDER_ADDRESS[:8]}...)")
-        if ORDER_SIGNATURE_TYPE not in (0, 1, 2):
-            print(f"[WALLET] ⚠️  POLY_ORDER_SIG_TYPE={ORDER_SIGNATURE_TYPE} is not "
-                  "supported by the order-signing SDK; use 0, 1, or 2.")
+        print(f"[WALLET] Connecting to Polymarket CLOB V2... (sig: {sig_name}, funder: {FUNDER_ADDRESS[:8]}...)")
+
+        # Step 1: derive L2 API creds with a no-creds client (uses L1 wallet sig).
+        bootstrap = ClobClient(host=CLOB_HOST, chain_id=CHAIN_ID, key=PRIVATE_KEY)
+        creds = bootstrap.create_or_derive_api_key()
+        if DEBUG_BALANCE:
+            print("[WALLET] API creds derived OK")
+
+        # Step 2: real client with creds, signature type, and funder address.
         client = ClobClient(
-            CLOB_HOST,
-            key=PRIVATE_KEY,
+            host=CLOB_HOST,
             chain_id=CHAIN_ID,
-            signature_type=ORDER_SIGNATURE_TYPE,
+            key=PRIVATE_KEY,
+            creds=creds,
+            signature_type=sig_enum,
             funder=FUNDER_ADDRESS,
         )
-        client.set_api_creds(client.create_or_derive_api_creds())
+
         _refresh_balance_allowance(client, verbose=True)
 
         clob_client = client
         api_status  = "live"
-        print(f"[WALLET] ✅ Connected! Collateral balance: ${wallet_balance:.2f} pUSD")
+        print(f"[WALLET] ✅ Connected (CLOB V2)! Collateral balance: ${wallet_balance:.2f} pUSD")
         if wallet_allowance <= 0:
             print("[WALLET] ⚠️  Allowance is $0.00. Place one small manual trade on "
                   "polymarket.com to trigger token approval, then restart.")
         elif wallet_allowance < MIN_BET:
-            print(f"[WALLET] ⚠️  Allowance ${wallet_allowance:.2f} < MIN_BET "
-                  f"${MIN_BET:.2f}; auto-trading disabled.")
+            print(f"[WALLET] ⚠️  Allowance ${wallet_allowance:.2f} < MIN_BET ${MIN_BET:.2f}; auto-trading disabled.")
         if wallet_balance <= 0:
-            print(f"[WALLET] ⚠️  Connected but readable collateral is $0.00.")
-            print(f"[WALLET]     funder={FUNDER_ADDRESS}, balance_sig={SIGNATURE_TYPE} "
-                  f"({_signature_type_name(SIGNATURE_TYPE)}), order_sig={ORDER_SIGNATURE_TYPE} "
-                  f"({_signature_type_name(ORDER_SIGNATURE_TYPE)})")
+            print(f"[WALLET] ⚠️  Connected but readable collateral is $0.00. "
+                  f"funder={FUNDER_ADDRESS}, sig_type={SIGNATURE_TYPE} ({sig_name})")
         return client
 
     except Exception as e:
@@ -291,40 +281,8 @@ def get_wallet_balance():
         return wallet_balance
     return _refresh_balance_allowance(clob_client, verbose=False)
 
-# ══════════════════════════════════════════════════════════════════
-#  NEG-RISK / TICK-SIZE RESOLUTION (the order_version_mismatch fix)
-# ══════════════════════════════════════════════════════════════════
-
-def resolve_neg_risk(market, token_id):
-    """
-    Returns True if the market is a Polymarket Neg-Risk market.
-    Order of trust:
-      1. Cached value
-      2. Market dict's `neg_risk` field (parsed from Gamma `negRisk`)
-      3. Live SDK lookup via client.get_neg_risk(token_id)
-    Defaults to False if every source fails.
-    """
-    tid = str(token_id)
-    if tid in _neg_risk_cache:
-        return _neg_risk_cache[tid]
-    val = market.get("neg_risk")
-    if isinstance(val, bool):
-        _neg_risk_cache[tid] = val
-        return val
-    try:
-        if clob_client is not None:
-            v = bool(clob_client.get_neg_risk(tid))
-            _neg_risk_cache[tid] = v
-            return v
-    except Exception as e:
-        if DEBUG_BALANCE:
-            print(f"  [NEG_RISK] lookup failed for {tid[:10]}…: {str(e)[:80]}")
-    _neg_risk_cache[tid] = False
-    return False
-
 
 def resolve_tick_size(token_id):
-    """Look up market tick_size with caching; fall back to '0.01'."""
     tid = str(token_id)
     if tid in _tick_size_cache:
         return _tick_size_cache[tid]
@@ -345,30 +303,25 @@ def resolve_tick_size(token_id):
 # ══════════════════════════════════════════════════════════════════
 
 def compute_ev(conf):
-    if conf <= 0 or conf >= 1:
-        return -99.0
+    if conf <= 0 or conf >= 1: return -99.0
     net_win = (1.0 - conf) / conf * (1.0 - HOUSE_EDGE)
     return round(conf * net_win - (1.0 - conf), 4)
 
 def compute_payout_ratio(conf):
-    if conf <= 0 or conf >= 1:
-        return 0.0
+    if conf <= 0 or conf >= 1: return 0.0
     return round((1.0 - conf) / conf * (1.0 - HOUSE_EDGE), 4)
 
 def kelly_size(conf, bankroll):
-    if conf <= 0.5:
-        return MIN_BET
+    if conf <= 0.5: return MIN_BET
     b = (1.0 - conf) / conf * (1.0 - HOUSE_EDGE)
-    if b <= 0:
-        return MIN_BET
+    if b <= 0: return MIN_BET
     f_star = max(0.0, (conf * (b + 1.0) - 1.0) / b)
     raw    = KELLY_FRACTION * f_star * bankroll
     return round(max(MIN_BET, min(raw, MAX_BET)), 2)
 
 def streak_multiplier():
     recent = list(result_ring)
-    if len(recent) < 3:
-        return 1.0
+    if len(recent) < 3: return 1.0
     last3 = recent[-3:]
     if all(r == "LOSS" for r in last3): return 0.50
     if all(r == "WIN"  for r in last3): return 1.20
@@ -377,24 +330,18 @@ def streak_multiplier():
 def classify_strategy(yes_p, no_p):
     best_p = max(yes_p, no_p)
     total  = yes_p + no_p
-    if total < ARB_THRESHOLD and total > 0.40:
-        return "BUNDLE_ARB"
-    if HV_MIN_CONF <= best_p <= HV_MAX_CONF: return "HIGH_VALUE"
+    if total < ARB_THRESHOLD and total > 0.40: return "BUNDLE_ARB"
+    if HV_MIN_CONF <= best_p <= HV_MAX_CONF:   return "HIGH_VALUE"
     if CORE_MIN_CONF <= best_p <= CORE_MAX_CONF: return "CORE"
     return "SKIP"
 
 def categorize(q):
     q = q.lower()
-    if any(w in q for w in ["btc","bitcoin","eth","ethereum","solana","xrp","doge","bnb","crypto"]):
-        return "Crypto"
-    if any(w in q for w in ["trump","election","president","senate","vote","republican","democrat"]):
-        return "Politics"
-    if any(w in q for w in ["fed","rate","inflation","gdp","cpi","s&p","nasdaq","gold","oil","unemployment","economy","stock","dow"]):
-        return "Economy"
-    if any(w in q for w in ["nba","nfl","nhl","mlb","soccer","tennis","sport","game","match","playoff"]):
-        return "Sports"
-    if any(w in q for w in ["ai","gpt","openai","apple","google","microsoft","meta","tesla","nvidia","tech"]):
-        return "Tech"
+    if any(w in q for w in ["btc","bitcoin","eth","ethereum","solana","xrp","doge","bnb","crypto"]): return "Crypto"
+    if any(w in q for w in ["trump","election","president","senate","vote","republican","democrat"]): return "Politics"
+    if any(w in q for w in ["fed","rate","inflation","gdp","cpi","s&p","nasdaq","gold","oil","unemployment","economy","stock","dow"]): return "Economy"
+    if any(w in q for w in ["nba","nfl","nhl","mlb","soccer","tennis","sport","game","match","playoff"]): return "Sports"
+    if any(w in q for w in ["ai","gpt","openai","apple","google","microsoft","meta","tesla","nvidia","tech"]): return "Tech"
     return "Other"
 
 # ══════════════════════════════════════════════════════════════════
@@ -402,13 +349,9 @@ def categorize(q):
 # ══════════════════════════════════════════════════════════════════
 
 def score_market(m):
-    yes_p  = m.get("yes_price", 0.5)
-    no_p   = m.get("no_price",  0.5)
-    volume = m.get("volume", 0)
-    end_str= m.get("end_date", "")
+    yes_p, no_p, volume, end_str = m.get("yes_price",0.5), m.get("no_price",0.5), m.get("volume",0), m.get("end_date","")
     best_p = max(yes_p, no_p)
-    ev     = compute_ev(best_p)
-    payout = compute_payout_ratio(best_p)
+    ev = compute_ev(best_p); payout = compute_payout_ratio(best_p)
     ev_score   = min(max((ev + 0.10) / 0.40 * 100, 0), 100)
     vol_score  = min(math.log10(max(volume, 1)) / 6 * 100, 100)
     days_score = 0
@@ -429,65 +372,50 @@ def score_market(m):
         m["best_action"] = "BUY_YES"; m["best_price"] = yes_p; m["confidence"] = yes_p
     else:
         m["best_action"] = "BUY_NO";  m["best_price"] = no_p;  m["confidence"] = no_p
-    m["score"]    = round(score, 2)
-    m["ev"]       = ev
-    m["payout"]   = payout
-    m["spread"]   = round(sp, 4)
+    m["score"] = round(score,2); m["ev"] = ev; m["payout"] = payout; m["spread"] = round(sp,4)
     m["strategy"] = classify_strategy(yes_p, no_p)
     return score
 
 # ══════════════════════════════════════════════════════════════════
-#  LIVE MARKET FETCHING
+#  MARKET FETCHING
 # ══════════════════════════════════════════════════════════════════
 
 def fetch_polymarket():
     collected, seen = [], set()
     try:
         for offset in [0, 100, 200]:
-            r = requests.get(
-                f"{GAMMA_API}/markets",
+            r = requests.get(f"{GAMMA_API}/markets",
                 params={"limit": 100, "offset": offset, "active": "true",
                         "closed": "false", "order": "volume24hr", "ascending": "false"},
-                timeout=12,
-            )
+                timeout=12)
             r.raise_for_status()
             data = r.json()
-            if not data:
-                break
+            if not data: break
             for m in data:
                 try:
-                    raw    = m.get("outcomePrices", "[]")
+                    raw = m.get("outcomePrices", "[]")
                     prices = json.loads(raw) if isinstance(raw, str) else raw
                     if len(prices) < 2: continue
-                    yes_p  = round(float(prices[0]), 4)
-                    no_p   = round(float(prices[1]), 4)
+                    yes_p, no_p = round(float(prices[0]), 4), round(float(prices[1]), 4)
                     volume = float(m.get("volume24hr", 0) or 0)
                     if volume < MIN_VOLUME: continue
                     q_key = re.sub(r'\s+', ' ', m.get("question","").lower().strip())
                     if q_key in seen: continue
                     seen.add(q_key)
-
                     token_ids_raw = m.get("clobTokenIds", "[]")
                     try:
                         token_ids = json.loads(token_ids_raw) if isinstance(token_ids_raw, str) else token_ids_raw
                     except Exception:
                         token_ids = []
-
-                    # Gamma exposes negRisk as a boolean on most markets.
                     neg_risk_field = m.get("negRisk")
                     if isinstance(neg_risk_field, str):
                         neg_risk_field = neg_risk_field.lower() == "true"
-                    elif neg_risk_field is None:
-                        neg_risk_field = None  # unknown — resolve later
-                    else:
+                    elif neg_risk_field is not None:
                         neg_risk_field = bool(neg_risk_field)
-
                     mkt = {
                         "market_id":    str(m.get("id","")),
                         "question":     m.get("question","Unknown"),
-                        "yes_price":    yes_p,
-                        "no_price":     no_p,
-                        "volume":       volume,
+                        "yes_price":    yes_p, "no_price": no_p, "volume": volume,
                         "end_date":     m.get("endDate",""),
                         "category":     categorize(m.get("question","")),
                         "source":       "polymarket_live",
@@ -509,7 +437,7 @@ def fetch_polymarket():
     return collected
 
 # ══════════════════════════════════════════════════════════════════
-#  LIVE BTC PRICE
+#  LIVE BTC
 # ══════════════════════════════════════════════════════════════════
 
 def fetch_live_btc_worker():
@@ -531,134 +459,96 @@ def fetch_live_btc_worker():
         time.sleep(BTC_UPDATE_SEC)
 
 # ══════════════════════════════════════════════════════════════════
-#  REAL TRADE EXECUTION
+#  REAL TRADE EXECUTION (V2)
 # ══════════════════════════════════════════════════════════════════
-
-def _build_and_post(client, token_id, size, price, neg_risk, tick_size):
-    """Build, sign, and post a single market BUY order with explicit options."""
-    mo = MarketOrderArgs(
-        token_id=str(token_id),
-        amount=float(size),
-        side=BUY,
-        price=float(price),
-    )
-    options = PartialCreateOrderOptions(neg_risk=bool(neg_risk), tick_size=str(tick_size))
-    signed_order = client.create_market_order(mo, options)
-    return client.post_order(signed_order, OrderType.FOK)
-
 
 def place_real_trade(m, size, action_override=None):
     """
-    Place a REAL market order on Polymarket.
+    Place a REAL CLOB-V2 market BUY using create_and_post_market_order.
     Returns (success, message, order_id).
     """
     global budget
-    action = None
-    token_id = ""
-    ref_price = 0.0
-    requested_size = size
-
     if clob_client is None:
         return False, "Wallet not connected", None
 
     try:
         _refresh_balance_allowance(clob_client, verbose=False)
     except Exception as e:
-        print(f"  [REAL ⚠️] Could not refresh balance/allowance before trade: {str(e)[:160]}")
+        print(f"  [REAL ⚠️] Balance refresh warning: {str(e)[:160]}")
 
     if wallet_balance < MIN_BET:
-        return False, f"Readable pUSD balance ${wallet_balance:.2f} is below MIN_BET ${MIN_BET:.2f}", None
+        return False, f"pUSD ${wallet_balance:.2f} < MIN_BET ${MIN_BET:.2f}", None
     if wallet_allowance < MIN_BET:
-        msg = (f"Trading disabled: allowance is ${wallet_allowance:.2f}. Open Polymarket "
-               "and prepare/place one small manual trade to trigger token approval, then restart.")
-        print(f"  [REAL ⏸️] {msg}")
-        return False, msg, None
+        return False, (f"Allowance ${wallet_allowance:.2f}. Place one small manual trade "
+                       "on polymarket.com to set approval, then restart."), None
 
     action = action_override if action_override in ("BUY_YES", "BUY_NO") else m["best_action"]
     if action == "BUY_YES":
-        token_id = m.get("yes_token_id", "")
-        ref_price = float(m.get("yes_price", 0) or 0)
+        token_id = m.get("yes_token_id", "");  ref_price = float(m.get("yes_price", 0) or 0)
     else:
-        token_id = m.get("no_token_id", "")
-        ref_price = float(m.get("no_price", 0) or 0)
+        token_id = m.get("no_token_id", "");   ref_price = float(m.get("no_price", 0) or 0)
 
     if not token_id:
-        return False, "No token ID available for this market", None
+        return False, "No token ID for this market", None
     if ref_price <= 0 or ref_price >= 1:
         return False, f"Invalid reference price {ref_price}", None
 
-    size = round(max(MIN_BET, min(float(requested_size), budget, MAX_BET,
-                                  wallet_balance, wallet_allowance)), 2)
+    size = round(max(MIN_BET, min(float(size), budget, MAX_BET, wallet_balance, wallet_allowance)), 2)
+    if budget < MIN_BET:                          return False, "Insufficient budget", None
+    if wallet_balance < size:                     return False, f"pUSD ${wallet_balance:.2f} < order ${size:.2f}", None
+    if wallet_allowance < size:                   return False, f"Allowance ${wallet_allowance:.2f} < order ${size:.2f}", None
+    if len(active_trades) >= MAX_ACTIVE_TRADES:   return False, "Max active trades reached", None
+    if daily_pnl <= -MAX_DAILY_LOSS:              return False, f"Daily loss limit (${MAX_DAILY_LOSS})", None
 
-    if budget < MIN_BET:                 return False, "Insufficient budget", None
-    if wallet_balance < size:            return False, f"pUSD ${wallet_balance:.2f} < order ${size:.2f}", None
-    if wallet_allowance < size:          return False, f"Allowance ${wallet_allowance:.2f} < order ${size:.2f}", None
-    if len(active_trades) >= MAX_ACTIVE_TRADES:  return False, "Max active trades reached", None
-    if daily_pnl <= -MAX_DAILY_LOSS:     return False, f"Daily loss limit reached (${MAX_DAILY_LOSS})", None
-
-    safe_price = max(0.01, min(0.99, float(ref_price)))
-    neg_risk   = resolve_neg_risk(m, token_id)
-    tick_size  = resolve_tick_size(token_id)
+    tick_size = resolve_tick_size(token_id)
+    neg_risk_hint = m.get("neg_risk")  # bool or None
 
     if DEBUG_BALANCE:
         print("  [REAL DEBUG] Order inputs:", json.dumps({
             "market_id": m.get("market_id"), "action": action,
             "token_id_prefix": str(token_id)[:12], "token_id_len": len(str(token_id)),
-            "amount_usd": size, "side": BUY, "price": safe_price,
-            "neg_risk": neg_risk, "tick_size": tick_size,
+            "amount_usd": size, "side": "BUY", "tick_size": tick_size,
+            "neg_risk_hint": neg_risk_hint,
             "wallet_balance": wallet_balance, "wallet_allowance": wallet_allowance,
-            "balance_signature_type": SIGNATURE_TYPE,
-            "order_signature_type": ORDER_SIGNATURE_TYPE,
+            "signature_type": SIGNATURE_TYPE,
+            "clob": "v2",
         }, default=str))
 
-    last_err = None
-    resp = None
-    # Primary attempt: with detected neg_risk.
-    # Safety-net retry: if API rejects with order_version_mismatch, flip neg_risk.
-    for attempt_neg_risk in (neg_risk, not neg_risk):
-        try:
-            resp = _build_and_post(clob_client, token_id, size, safe_price,
-                                   attempt_neg_risk, tick_size)
-            if isinstance(resp, dict) and resp.get("errorMsg") == "order_version_mismatch":
-                last_err = "order_version_mismatch (response)"
-                # Update cache so future trades on this token use the correct flag.
-                _neg_risk_cache[str(token_id)] = not attempt_neg_risk
-                continue
-            # success-ish path — break and process below
-            neg_risk = attempt_neg_risk
-            break
-        except Exception as e:
-            err_str = str(e)
-            last_err = err_str
-            if "order_version_mismatch" in err_str:
-                print(f"  [REAL ↻] order_version_mismatch with neg_risk="
-                      f"{attempt_neg_risk}; retrying with neg_risk={not attempt_neg_risk}")
-                _neg_risk_cache[str(token_id)] = not attempt_neg_risk
-                continue
-            # Any other error: fail fast, don't retry blindly
-            resp = None
-            break
-
-    if resp is None:
-        diag = {
-            "error": last_err, "market_id": m.get("market_id"), "action": action,
-            "token_id_prefix": str(token_id)[:12], "size": size, "ref_price": ref_price,
-            "neg_risk": neg_risk, "tick_size": tick_size,
-            "wallet_balance": wallet_balance, "wallet_allowance": wallet_allowance,
-            "balance_signature_type": SIGNATURE_TYPE,
-            "order_signature_type": ORDER_SIGNATURE_TYPE,
-        }
-        print("  [REAL ❌] Trade failed:", json.dumps(diag, default=str))
-        if last_err and "order_version_mismatch" in last_err:
-            return False, ("order_version_mismatch even after neg_risk retry. Verify "
-                           "POLY_ORDER_SIG_TYPE matches your account (1 for Magic.link, "
-                           "2 for browser proxy) and that the market still exists."), None
-        return False, (last_err or "unknown error")[:180], None
+    # Build options. If Gamma told us neg_risk explicitly, pass it; otherwise let
+    # the V2 SDK auto-detect from the token_id (the safer default).
+    opts_kwargs = {"tick_size": tick_size}
+    if isinstance(neg_risk_hint, bool):
+        opts_kwargs["neg_risk"] = neg_risk_hint
+    options = PartialCreateOrderOptions(**opts_kwargs)
 
     try:
-        order_id = resp.get("orderID") or resp.get("id") or "unknown"
-        status   = resp.get("status", "")
-        if status in ("matched", "live", "filled") or order_id != "unknown":
+        resp = clob_client.create_and_post_market_order(
+            order_args=MarketOrderArgs(
+                token_id=str(token_id),
+                amount=float(size),
+                side=Side.BUY,
+                order_type=OrderType.FOK,
+            ),
+            options=options,
+            order_type=OrderType.FOK,
+        )
+    except Exception as e:
+        diag = {
+            "error_type": type(e).__name__, "error": str(e)[:300],
+            "market_id": m.get("market_id"), "action": action,
+            "token_id_prefix": str(token_id)[:12], "size": size,
+            "ref_price": ref_price, "tick_size": tick_size,
+            "neg_risk_hint": neg_risk_hint,
+            "wallet_balance": wallet_balance, "wallet_allowance": wallet_allowance,
+            "signature_type": SIGNATURE_TYPE,
+        }
+        print("  [REAL ❌] Trade failed:", json.dumps(diag, default=str))
+        return False, str(e)[:180], None
+
+    try:
+        order_id = (resp.get("orderID") or resp.get("orderId") or resp.get("id") or "unknown") if isinstance(resp, dict) else "unknown"
+        status   = resp.get("status", "") if isinstance(resp, dict) else ""
+        if (status in ("matched", "live", "filled")) or order_id != "unknown":
             with state_lock:
                 trade = {
                     "market_id":      m["market_id"],
@@ -678,7 +568,7 @@ def place_real_trade(m, size, action_override=None):
                     "implied_profit": round(size / max(ref_price, 0.01) - size, 2),
                     "order_id":       order_id,
                     "token_id":       token_id,
-                    "neg_risk":       neg_risk,
+                    "neg_risk":       neg_risk_hint,
                     "tick_size":      tick_size,
                     "source":         "REAL",
                     "entry_time":     datetime.now().isoformat(),
@@ -691,25 +581,23 @@ def place_real_trade(m, size, action_override=None):
                 active_trades.append(trade)
                 budget -= size
             print(f"  [REAL ✅] {action} ${size:.2f} @ {ref_price:.0%} | "
-                  f"OrderID:{order_id} | neg_risk={neg_risk} | {m['question'][:45]}")
+                  f"OrderID:{order_id} | {m['question'][:45]}")
             return True, f"Order placed: {order_id}", order_id
         else:
             print(f"  [REAL ❌] Order rejected: {resp}")
-            return False, f"Order rejected: {resp.get('errorMsg', 'unknown')}", None
+            err = resp.get("errorMsg", "unknown") if isinstance(resp, dict) else "unknown"
+            return False, f"Order rejected: {err}", None
     except Exception as e:
         print(f"  [REAL ❌] Post-processing trade failed: {e}")
         return False, str(e)[:180], None
 
 
 def check_open_orders():
-    if clob_client is None:
-        return
+    if clob_client is None: return
     try:
         trades = clob_client.get_trades(TradeParams(maker_address=FUNDER_ADDRESS))
-        if not trades:
-            return
+        if not trades: return
         with state_lock:
-            remaining = []
             for t in active_trades:
                 oid = t.get("order_id","")
                 matched = next((tr for tr in trades
@@ -721,8 +609,6 @@ def check_open_orders():
                         t["fill_price"] = float(matched.get("price", t["best_price"]))
                     except Exception:
                         t["fill_price"] = t["best_price"]
-                remaining.append(t)
-            active_trades[:] = remaining
     except Exception as e:
         print(f"[CHECK] Error checking orders: {e}")
 
@@ -731,18 +617,17 @@ def check_open_orders():
 # ══════════════════════════════════════════════════════════════════
 
 def run_auto_bets(markets):
-    regime = budget / STARTING_BUDGET
-    if regime < RUIN_THRESHOLD:
+    if budget / STARTING_BUDGET < RUIN_THRESHOLD:
         print(f"[RISK] ⛔ Budget ${budget:.2f} — ruin protection active"); return
     if wallet_balance < MIN_BET:
-        print(f"[RISK] ⏸️  Skipped: pUSD ${wallet_balance:.2f} < MIN_BET ${MIN_BET:.2f}"); return
+        print(f"[RISK] ⏸️  Skipped: pUSD ${wallet_balance:.2f} < MIN_BET"); return
     if wallet_allowance < MIN_BET:
-        print(f"[RISK] ⏸️  Skipped: allowance ${wallet_allowance:.2f} < MIN_BET ${MIN_BET:.2f}"); return
+        print(f"[RISK] ⏸️  Skipped: allowance ${wallet_allowance:.2f} < MIN_BET"); return
     if daily_pnl <= -MAX_DAILY_LOSS:
         print(f"[RISK] ⛔ Daily loss limit reached: ${daily_pnl:.2f}"); return
 
     active_ids = {t["market_id"] for t in active_trades}
-    sm         = streak_multiplier()
+    sm = streak_multiplier()
 
     arb_mkts = [m for m in markets
                 if m.get("strategy") == "BUNDLE_ARB"
@@ -752,27 +637,23 @@ def run_auto_bets(markets):
         if len(active_trades) >= MAX_ACTIVE_TRADES: break
         place_real_trade(m, MIN_BET); time.sleep(0.5)
 
-    hv_mkts = sorted(
-        [m for m in markets
-         if m.get("strategy") == "HIGH_VALUE"
-         and m["market_id"] not in active_ids
-         and m.get("volume",0) >= MIN_VOLUME
-         and abs(m.get("spread",1)) <= MAX_SPREAD],
-        key=lambda x: x.get("ev",0), reverse=True
-    )
+    hv_mkts = sorted([m for m in markets
+                      if m.get("strategy") == "HIGH_VALUE"
+                      and m["market_id"] not in active_ids
+                      and m.get("volume",0) >= MIN_VOLUME
+                      and abs(m.get("spread",1)) <= MAX_SPREAD],
+                     key=lambda x: x.get("ev",0), reverse=True)
     for m in hv_mkts[:3]:
         if len(active_trades) >= MAX_ACTIVE_TRADES: break
         size = round(kelly_size(m["confidence"], budget) * sm, 2)
         place_real_trade(m, size); time.sleep(0.5)
 
-    core_mkts = sorted(
-        [m for m in markets
-         if m.get("strategy") == "CORE"
-         and m["market_id"] not in active_ids
-         and m.get("volume",0) >= MIN_VOLUME
-         and abs(m.get("spread",1)) <= MAX_SPREAD],
-        key=lambda x: x.get("ev",0), reverse=True
-    )
+    core_mkts = sorted([m for m in markets
+                        if m.get("strategy") == "CORE"
+                        and m["market_id"] not in active_ids
+                        and m.get("volume",0) >= MIN_VOLUME
+                        and abs(m.get("spread",1)) <= MAX_SPREAD],
+                       key=lambda x: x.get("ev",0), reverse=True)
     for m in core_mkts[:3]:
         if len(active_trades) >= MAX_ACTIVE_TRADES: break
         size = round(kelly_size(m["confidence"], budget) * sm, 2)
@@ -786,9 +667,8 @@ def trading_loop():
     global all_markets, budget
 
     print("\n" + "═"*62)
-    print("  POLYMARKET REAL TRADER — $12 LIVE BUDGET")
-    print(f"  HIGH_VALUE: {HV_MIN_CONF:.0%}–{HV_MAX_CONF:.0%} | "
-          f"CORE: {CORE_MIN_CONF:.0%}–{CORE_MAX_CONF:.0%} | ARB")
+    print("  POLYMARKET REAL TRADER — $12 LIVE  ·  CLOB V2 SDK")
+    print(f"  HIGH_VALUE: {HV_MIN_CONF:.0%}–{HV_MAX_CONF:.0%} | CORE: {CORE_MIN_CONF:.0%}–{CORE_MAX_CONF:.0%} | ARB")
     print(f"  Kelly: {KELLY_FRACTION:.0%} | Max bet: ${MAX_BET} | Max positions: {MAX_ACTIVE_TRADES}")
     print(f"  Daily loss limit: ${MAX_DAILY_LOSS} | Ruin stop: <{RUIN_THRESHOLD:.0%} budget")
     print("═"*62)
@@ -806,19 +686,16 @@ def trading_loop():
     live = fetch_polymarket()
     if live:
         live.sort(key=lambda x: x["score"], reverse=True)
-        with state_lock:
-            all_markets[:] = live
+        with state_lock: all_markets[:] = live
         print(f"[BOOT] {len(live)} markets loaded")
 
     if client and live and wallet_balance >= MIN_BET and wallet_allowance >= MIN_BET:
         print("\n[BOOT] Placing initial trades in 3 seconds...")
         time.sleep(3)
-        with state_lock:
-            snap = list(all_markets)
+        with state_lock: snap = list(all_markets)
         run_auto_bets(snap)
     elif client and live:
-        print(f"\n[BOOT] Auto-trading disabled: pUSD ${wallet_balance:.2f}, "
-              f"allowance ${wallet_allowance:.2f}")
+        print(f"\n[BOOT] Auto-trading disabled: pUSD ${wallet_balance:.2f}, allowance ${wallet_allowance:.2f}")
 
     last_scan = time.time()
     while True:
@@ -832,15 +709,10 @@ def trading_loop():
                 live = fetch_polymarket()
                 if live:
                     live.sort(key=lambda x: x["score"], reverse=True)
-                    with state_lock:
-                        all_markets[:] = live
+                    with state_lock: all_markets[:] = live
                 if client and wallet_balance >= MIN_BET and wallet_allowance >= MIN_BET:
-                    with state_lock:
-                        snap = list(all_markets)
+                    with state_lock: snap = list(all_markets)
                     run_auto_bets(snap)
-                elif client:
-                    print(f"[RESCAN] Skipped: pUSD ${wallet_balance:.2f}, "
-                          f"allowance ${wallet_allowance:.2f}")
                 last_scan = now
 
             with state_lock:
@@ -886,10 +758,7 @@ def api_state():
             "wallet_balance_raw":  wallet_balance_raw,
             "signature_type":      SIGNATURE_TYPE,
             "signature_type_name": _signature_type_name(SIGNATURE_TYPE),
-            "balance_signature_type":      SIGNATURE_TYPE,
-            "balance_signature_type_name": _signature_type_name(SIGNATURE_TYPE),
-            "order_signature_type":        ORDER_SIGNATURE_TYPE,
-            "order_signature_type_name":   _signature_type_name(ORDER_SIGNATURE_TYPE),
+            "clob_version":        "v2",
             "funder_address": (FUNDER_ADDRESS[:6] + "..." + FUNDER_ADDRESS[-4:]) if FUNDER_ADDRESS else "",
             "total_pnl":      total_pnl,
             "daily_pnl":      round(daily_pnl, 2),
@@ -913,8 +782,7 @@ def api_btc():
 
 @app.route("/api/bet", methods=["POST","OPTIONS"])
 def api_bet():
-    if freq.method == "OPTIONS":
-        return "", 204
+    if freq.method == "OPTIONS": return "", 204
     data      = freq.get_json() or {}
     market_id = data.get("market_id","")
     size      = float(data.get("size", MIN_BET))
@@ -922,10 +790,8 @@ def api_bet():
     market    = next((m for m in all_markets if m["market_id"]==market_id), None)
     if not market:
         return jsonify({"error":"Market not found"}), 404
-    ok, msg, order_id = place_real_trade(
-        market, size,
-        action_override=action if action in ("BUY_YES","BUY_NO") else None
-    )
+    ok, msg, order_id = place_real_trade(market, size,
+        action_override=action if action in ("BUY_YES","BUY_NO") else None)
     return jsonify({"success":ok, "message":msg, "order_id":order_id, "budget":round(budget,2)})
 
 @app.route("/api/positions")
@@ -953,10 +819,7 @@ def api_cancel(order_id):
 # ══════════════════════════════════════════════════════════════════
 
 DASHBOARD_HTML = """<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8">
-<title>Polymarket Real Trader</title>
+<html><head><meta charset="UTF-8"><title>Polymarket Real Trader · CLOB V2</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@400;500&display=swap');
 *{margin:0;padding:0;box-sizing:border-box}
@@ -968,7 +831,7 @@ h1{font-family:'Space Mono',monospace;font-size:14px;color:#fff;margin-bottom:3p
 .card{background:#0c1018;border:1px solid #1a1f2e;border-radius:8px;padding:10px 12px}
 .val{font-family:'Space Mono',monospace;font-size:16px;font-weight:700;margin-bottom:2px}
 .lbl{font-size:9px;color:#3a4a60;text-transform:uppercase;letter-spacing:.5px}
-.g{color:#00d97e}.r{color:#ff4d6d}.a{color:#f0a020}.b{color:#4d9fff}.m{color:#5a6a80}.p{color:#a78bfa}.tl{color:#00d0cc}.wh{color:#fff}
+.g{color:#00d97e}.r{color:#ff4d6d}.a{color:#f0a020}.b{color:#4d9fff}.m{color:#5a6a80}.p{color:#a78bfa}
 .wbar{background:#0c1018;border:1px solid #1a1f2e;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-family:'Space Mono',monospace;font-size:11px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .wbar .dot{width:8px;height:8px;border-radius:50%;display:inline-block}
 .dot-ok{background:#00d97e;box-shadow:0 0 6px #00d97e}.dot-err{background:#ff4d6d}.dot-warn{background:#f0a020}
@@ -999,7 +862,6 @@ tr:hover td{background:rgba(255,255,255,0.01)}
 .bi:focus{outline:none;border-color:#4d9fff}
 .by{background:#001a30;color:#4d9fff;border:1px solid #1a3a60;border-radius:3px;font-family:'Space Mono',monospace;font-size:10px;padding:2px 5px;cursor:pointer}
 .bn{background:#200010;color:#ff4d6d;border:1px solid #501030;border-radius:3px;font-family:'Space Mono',monospace;font-size:10px;padding:2px 5px;cursor:pointer}
-.by:hover{background:#002540}.bn:hover{background:#300018}
 .brow{display:flex;gap:3px;align-items:center}
 .flts{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px}
 .flt{background:#0c1018;border:1px solid #2a3545;color:#6a7a90;border-radius:4px;font-size:10px;padding:2px 8px;cursor:pointer;font-family:'Space Mono',monospace}
@@ -1015,11 +877,9 @@ tr:hover td{background:rgba(255,255,255,0.01)}
 .arb-row{background:rgba(50,0,100,0.14);border-left:2px solid #a78bfa}
 .core-row{background:rgba(0,25,50,0.14);border-left:2px solid #4d9fff}
 .warn-box{background:#1a0a00;border:1px solid #5a2000;border-radius:8px;padding:12px 16px;margin-bottom:12px;font-size:12px;color:#f0a020;font-family:'Space Mono',monospace}
-</style>
-</head>
-<body>
-<div class="w">
-<h1>POLY<span style="color:#f0a020">MARKET</span> <span style="color:#00d97e;font-size:11px">▲ REAL LIVE TRADER — $12</span></h1>
+</style></head>
+<body><div class="w">
+<h1>POLY<span style="color:#f0a020">MARKET</span> <span style="color:#00d97e;font-size:11px">▲ REAL LIVE TRADER · CLOB V2 · $12</span></h1>
 <div class="sub" id="sub">Connecting…</div>
 <div id="err"></div>
 
@@ -1029,35 +889,27 @@ tr:hover td{background:rgba(255,255,255,0.01)}
 </div>
 
 <div id="setup-guide" style="display:none;background:#001020;border:1px solid #004080;border-radius:8px;padding:14px 18px;margin-bottom:12px;font-family:'Space Mono',monospace;font-size:11px;line-height:1.8;color:#c8d0e0">
-  <div style="color:#4d9fff;font-size:12px;font-weight:700;margin-bottom:10px">📋 WALLET SETUP — .env file</div>
+  <div style="color:#4d9fff;font-size:12px;font-weight:700;margin-bottom:10px">📋 .env file</div>
   <div style="background:#060910;border:1px solid #1a1f2e;border-radius:4px;padding:8px 12px;margin-bottom:10px;color:#00d97e">
-    POLY_PRIVATE_KEY=0xYOUR_KEY_HERE<br>
-    POLY_FUNDER_ADDRESS=0xYOUR_POLYMARKET_DEPOSIT_ADDRESS<br>
-    POLY_SIG_TYPE=3<br>
-    POLY_ORDER_SIG_TYPE=1   # 1 for Magic.link/email · 2 for browser proxy<br>
-    POLY_DEBUG_BALANCE=1
+    POLY_PRIVATE_KEY=0xYOUR_KEY<br>POLY_FUNDER_ADDRESS=0xYOUR_DEPOSIT_ADDRESS<br>POLY_SIG_TYPE=3<br>POLY_DEBUG_BALANCE=1
   </div>
   <div style="color:#5a6a80">→ private key: https://reveal.magic.link/polymarket  ·  → funder: profile → "Copy address"</div>
 </div>
 
 <div class="wbar" id="wbar">
   <span><span class="dot dot-warn" id="w-dot"></span></span>
-  <span style="color:#5a6a80">Wallet:</span>
-  <span id="w-status" style="font-weight:700;color:#f0a020">Connecting…</span>
+  <span style="color:#5a6a80">Wallet:</span><span id="w-status" style="font-weight:700;color:#f0a020">Connecting…</span>
   <span style="color:#5a6a80">|</span>
-  <span style="color:#5a6a80">Polymarket collateral:</span>
-  <span id="w-bal" style="color:#00d97e;font-weight:700">— pUSD</span>
+  <span style="color:#5a6a80">Polymarket collateral:</span><span id="w-bal" style="color:#00d97e;font-weight:700">— pUSD</span>
   <span style="color:#5a6a80">|</span>
-  <span style="color:#5a6a80">Bot budget:</span>
-  <span id="w-bud" style="color:#f0a020;font-weight:700">—</span>
+  <span style="color:#5a6a80">Bot budget:</span><span id="w-bud" style="color:#f0a020;font-weight:700">—</span>
 </div>
 
 <div class="btc-bar">
   <div>
     <div style="font-size:9px;color:#3a4a60;font-family:'Space Mono',monospace;text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px">Live BTC/USD · Binance</div>
     <div style="display:flex;align-items:baseline;gap:10px">
-      <div class="btc-price" id="btc-price">—</div>
-      <div class="btc-change" id="btc-change">—</div>
+      <div class="btc-price" id="btc-price">—</div><div class="btc-change" id="btc-change">—</div>
     </div>
   </div>
   <div style="display:flex;gap:16px">
@@ -1080,9 +932,9 @@ tr:hover td{background:rgba(255,255,255,0.01)}
 
 <div class="tabs">
   <div class="tab on" onclick="tab('all')">🌐 Markets</div>
-  <div class="tab"    onclick="tab('act')">⚡ Open Positions</div>
-  <div class="tab"    onclick="tab('arb')">⚖️ Arb Log</div>
-  <div class="tab"    onclick="tab('his')">📜 Trade History</div>
+  <div class="tab" onclick="tab('act')">⚡ Open Positions</div>
+  <div class="tab" onclick="tab('arb')">⚖️ Arb Log</div>
+  <div class="tab" onclick="tab('his')">📜 Trade History</div>
 </div>
 
 <div class="pane on" id="pane-all">
@@ -1098,7 +950,7 @@ tr:hover td{background:rgba(255,255,255,0.01)}
 </div>
 
 <div class="pane" id="pane-act"><div id="act-tbl"><div class="empty">No open positions.</div></div></div>
-<div class="pane" id="pane-arb"><div class="panel"><div class="pt">⚖️ Bundle Arb Log — YES+NO &lt; $0.97</div><div id="arb-tbl"><div class="empty">No arb opportunities detected yet.</div></div></div></div>
+<div class="pane" id="pane-arb"><div class="panel"><div class="pt">⚖️ Bundle Arb Log</div><div id="arb-tbl"><div class="empty">No arb opportunities detected yet.</div></div></div></div>
 <div class="pane" id="pane-his"><div id="his-tbl"><div class="empty">No closed trades yet.</div></div></div>
 
 <div class="ft" id="ft">—</div>
@@ -1106,13 +958,9 @@ tr:hover td{background:rgba(255,255,255,0.01)}
 
 <script>
 const TABS=['all','act','arb','his'];
-function tab(n){
-  document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('on',TABS[i]===n));
-  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+n));
-}
+function tab(n){document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('on',TABS[i]===n));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+n));}
 let filt='All';
 function setF(f){filt=f;document.querySelectorAll('.flt').forEach(el=>el.classList.toggle('on',el.textContent===f));renderAll();}
-
 function pct(p){return Math.round((p||0)*100)+'%';}
 function ft(iso){return iso?new Date(iso).toLocaleTimeString():'—';}
 function fd(iso){try{return iso?new Date(iso).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'—';}catch(e){return'—';}}
@@ -1165,7 +1013,7 @@ function renderAll(){
 function renderActive(trades){
   const el=document.getElementById('act-tbl');
   if(!trades.length){el.innerHTML='<div class="empty">No open positions.</div>';return;}
-  let h='<table><thead><tr><th>Market</th><th>Cat</th><th>Tier</th><th>Side</th><th>Conf</th><th>EV</th><th>Pay/$</th><th>Size</th><th>Win pays</th><th>NegRisk</th><th>Order ID</th><th>Status</th></tr></thead><tbody>';
+  let h='<table><thead><tr><th>Market</th><th>Cat</th><th>Tier</th><th>Side</th><th>Conf</th><th>EV</th><th>Size</th><th>Win pays</th><th>Order ID</th><th>Status</th></tr></thead><tbody>';
   trades.forEach(t=>{
     const side=t.action==='BUY_YES'?'<span class="badge byes">YES</span>':'<span class="badge bno">NO</span>';
     const status=t.source==='REAL'?'<span class="badge breal">REAL</span>':'<span class="badge" style="background:#1a1400;color:#f0a020">PAPER</span>';
@@ -1174,10 +1022,9 @@ function renderActive(trades){
       <td><span style="font-size:10px;color:${cc(t.category||'Other')}">${t.category||'Other'}</span></td>
       <td>${stratBadge(t.strategy)}</td><td>${side}</td>
       <td style="font-family:'Space Mono',monospace;font-size:10px">${pct(t.confidence)}</td>
-      <td>${evBadge(t.ev)}</td><td>${payBadge(t.payout)}</td>
+      <td>${evBadge(t.ev)}</td>
       <td style="font-family:'Space Mono',monospace;font-size:11px;color:#f0a020;font-weight:700">$${t.size.toFixed(2)}</td>
       <td style="font-family:'Space Mono',monospace;font-size:11px;color:#00d97e">$${(t.implied_payout||0).toFixed(2)}</td>
-      <td style="font-family:'Space Mono',monospace;font-size:10px;color:${t.neg_risk?'#a78bfa':'#5a6a80'}">${t.neg_risk?'YES':'no'}</td>
       <td style="font-family:'Space Mono',monospace;font-size:9px;color:#3a4a60">${(t.order_id||'—').substring(0,12)}…</td>
       <td>${status}</td>
     </tr>`;
@@ -1189,17 +1036,7 @@ function renderArb(log){
   const el=document.getElementById('arb-tbl');
   if(!log||!log.length){el.innerHTML='<div class="empty">No arb opportunities detected yet.</div>';return;}
   let h='<table><thead><tr><th>Time</th><th>Market</th><th>YES</th><th>NO</th><th>YES+NO</th><th>Free Profit</th><th>Volume</th></tr></thead><tbody>';
-  log.forEach(a=>{
-    h+=`<tr class="arb-row">
-      <td style="font-family:'Space Mono',monospace;font-size:10px">${ft(a.detected_at)}</td>
-      <td style="max-width:210px;font-size:11px">${a.question.substring(0,62)}…</td>
-      <td style="font-family:'Space Mono',monospace;font-size:11px">${pct(a.yes_price)}</td>
-      <td style="font-family:'Space Mono',monospace;font-size:11px">${pct(a.no_price)}</td>
-      <td style="font-family:'Space Mono',monospace;font-size:11px;color:#a78bfa">${a.total.toFixed(3)}</td>
-      <td style="font-family:'Space Mono',monospace;font-size:11px;color:#00d97e;font-weight:700">+${a.profit_pct}%</td>
-      <td style="font-family:'Space Mono',monospace;font-size:10px;color:#5a6a60">$${(a.volume||0).toLocaleString()}</td>
-    </tr>`;
-  });
+  log.forEach(a=>{h+=`<tr class="arb-row"><td style="font-family:'Space Mono',monospace;font-size:10px">${ft(a.detected_at)}</td><td style="max-width:210px;font-size:11px">${a.question.substring(0,62)}…</td><td style="font-family:'Space Mono',monospace;font-size:11px">${pct(a.yes_price)}</td><td style="font-family:'Space Mono',monospace;font-size:11px">${pct(a.no_price)}</td><td style="font-family:'Space Mono',monospace;font-size:11px;color:#a78bfa">${a.total.toFixed(3)}</td><td style="font-family:'Space Mono',monospace;font-size:11px;color:#00d97e;font-weight:700">+${a.profit_pct}%</td><td style="font-family:'Space Mono',monospace;font-size:10px;color:#5a6a60">$${(a.volume||0).toLocaleString()}</td></tr>`;});
   el.innerHTML=h+'</tbody></table>';
 }
 
@@ -1232,13 +1069,13 @@ async function refresh(){
     const d=await r.json();errN=0;document.getElementById('err').style.display='none';
     const ws=d.wallet_status||'';
     const dot=document.getElementById('w-dot');const wst=document.getElementById('w-status');
-    if(ws==='connected'){dot.className='dot dot-ok';wst.style.color='#00d97e';wst.textContent='✅ Connected & ready to trade';document.getElementById('setup-guide').style.display='none';}
+    if(ws==='connected'){dot.className='dot dot-ok';wst.style.color='#00d97e';wst.textContent='✅ Connected (CLOB V2)';document.getElementById('setup-guide').style.display='none';}
     else if(ws==='connected_zero_balance'){dot.className='dot dot-warn';wst.style.color='#f0a020';wst.textContent='⚠️ Connected but pUSD = $0.00';document.getElementById('setup-guide').style.display='block';}
     else if(ws==='no_private_key'){dot.className='dot dot-err';wst.style.color='#ff4d6d';wst.textContent='❌ POLY_PRIVATE_KEY missing';document.getElementById('setup-guide').style.display='block';}
     else if(ws==='no_funder_address'){dot.className='dot dot-err';wst.style.color='#ff4d6d';wst.textContent='❌ POLY_FUNDER_ADDRESS missing';document.getElementById('setup-guide').style.display='block';}
     else {dot.className='dot dot-warn';wst.style.color='#f0a020';wst.textContent='⚠️ '+ws;document.getElementById('setup-guide').style.display='block';}
 
-    document.getElementById('w-bal').textContent='$'+d.wallet_balance.toFixed(2)+' pUSD (allowance $'+(d.wallet_allowance||0).toFixed(2)+', bal sig '+(d.balance_signature_type??'?')+', order sig '+(d.order_signature_type??'?')+')';
+    document.getElementById('w-bal').textContent='$'+d.wallet_balance.toFixed(2)+' pUSD (allow $'+(d.wallet_allowance||0).toFixed(2)+', sig '+(d.signature_type??'?')+', clob '+(d.clob_version||'?')+')';
     document.getElementById('w-bud').textContent='$'+d.budget.toFixed(2);
 
     const lb=d.live_btc||{};
@@ -1269,13 +1106,12 @@ async function refresh(){
     renderArb(d.arb_log||[]);
     renderHis(d.history||[]);
 
-    const src=d.wallet_status==='connected'?'🟢 WALLET CONNECTED':'🟡 No wallet';
-    document.getElementById('sub').textContent=`${src} · ${d.active_count} open · ${d.closed_count} closed · WR:${d.win_rate}% · ${new Date().toLocaleTimeString()}`;
-    document.getElementById('ft').textContent=`Real trades on Polymarket pUSD collateral · neg_risk auto-detected · HV 55–72% | CORE 72–82% | ARB · ${new Date().toLocaleTimeString()}`;
+    document.getElementById('sub').textContent=`${d.wallet_status==='connected'?'🟢 WALLET CONNECTED · CLOB V2':'🟡 No wallet'} · ${d.active_count} open · ${d.closed_count} closed · WR:${d.win_rate}% · ${new Date().toLocaleTimeString()}`;
+    document.getElementById('ft').textContent=`Real trades on Polymarket pUSD · CLOB V2 · ${new Date().toLocaleTimeString()}`;
   }catch(e){
     errN++;
     document.getElementById('err').style.display='block';
-    document.getElementById('err').textContent=`Cannot reach server (attempt ${errN}) — is python3 polymarket_real_trader.py running?`;
+    document.getElementById('err').textContent=`Cannot reach server (attempt ${errN})`;
   }
 }
 
@@ -1293,20 +1129,18 @@ async function refreshBtc(){
 
 refresh();setInterval(refresh,5000);setInterval(refreshBtc,5000);
 </script>
-</body>
-</html>"""
+</body></html>"""
 
 if __name__=="__main__":
     print("\n" + "═"*62)
-    print("  POLYMARKET REAL LIVE TRADER")
+    print("  POLYMARKET REAL LIVE TRADER · CLOB V2 SDK")
     print(f"  Budget: $12 | Max bet: $2.50 | Max positions: {MAX_ACTIVE_TRADES}")
     print(f"  Daily loss limit: $3 | Ruin stop: <{RUIN_THRESHOLD:.0%}")
     print(f"  Dashboard → http://localhost:5010")
     print("═"*62)
 
     if not PRIVATE_KEY:
-        print("\n⚠️  WARNING: POLY_PRIVATE_KEY not set in .env file")
-        print("   The bot will run but cannot place real trades.\n")
+        print("\n⚠️  WARNING: POLY_PRIVATE_KEY not set in .env file\n")
 
     threading.Thread(target=trading_loop, daemon=True).start()
     app.run(host="0.0.0.0", port=5010, debug=False, use_reloader=False)
