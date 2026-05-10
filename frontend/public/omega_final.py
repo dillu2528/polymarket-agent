@@ -109,8 +109,10 @@ STARTING_BUDGET    = 12.0
 MIN_BET            = 1.0
 MAX_BET            = 2.5
 MAX_ACTIVE_TRADES  = 5
-RESCAN_INTERVAL    = 300
-BTC_UPDATE_SEC     = 30
+RESCAN_INTERVAL    = int(os.getenv("POLY_RESCAN_SEC", "180"))   # main auto-bet loop · 3 min
+BTC_BET_INTERVAL   = int(os.getenv("POLY_BTC_BET_SEC", "300"))  # BTC-only auto-bet · 5 min
+BTC_BET_MAX_PER_CYCLE = int(os.getenv("POLY_BTC_BET_MAX", "1")) # how many BTC bets per 5-min cycle
+BTC_UPDATE_SEC     = 30                                          # BTC price refresh from Binance
 
 HV_MIN_CONF        = 0.55
 HV_MAX_CONF        = 0.72
@@ -659,6 +661,66 @@ def run_auto_bets(markets):
         size = round(kelly_size(m["confidence"], budget) * sm, 2)
         place_real_trade(m, size); time.sleep(0.5)
 
+
+def run_btc_auto_bets(markets):
+    """
+    BTC-focused auto-bet runner. Fires every BTC_BET_INTERVAL seconds (5 min)
+    independent of the main 3-min scan. Picks the single highest-EV BTC/crypto
+    market that's still tradeable and places one bet.
+    """
+    if budget / STARTING_BUDGET < RUIN_THRESHOLD:
+        print(f"[BTC-BET] ⛔ Budget ${budget:.2f} — ruin protection"); return
+    if wallet_balance < MIN_BET or wallet_allowance < MIN_BET:
+        print(f"[BTC-BET] ⏸️  pUSD ${wallet_balance:.2f} / allow ${wallet_allowance:.2f} < MIN_BET"); return
+    if daily_pnl <= -MAX_DAILY_LOSS:
+        print(f"[BTC-BET] ⛔ Daily loss limit reached: ${daily_pnl:.2f}"); return
+    if len(active_trades) >= MAX_ACTIVE_TRADES:
+        print(f"[BTC-BET] ⏸️  Max active trades ({MAX_ACTIVE_TRADES}) reached"); return
+
+    active_ids = {t["market_id"] for t in active_trades}
+    sm = streak_multiplier()
+
+    # Filter to crypto/BTC markets only, prefer short-dated (resolves within 24h)
+    btc_markets = [m for m in markets
+                   if m.get("category") == "Crypto"
+                   and m["market_id"] not in active_ids
+                   and m.get("strategy") in ("HIGH_VALUE", "CORE", "BUNDLE_ARB")
+                   and m.get("volume", 0) >= MIN_VOLUME
+                   and abs(m.get("spread", 1)) <= MAX_SPREAD]
+
+    if not btc_markets:
+        print("[BTC-BET] No qualifying BTC/crypto markets right now")
+        return
+
+    # Prefer markets with "bitcoin"/"btc" in question, then by EV, then short-dated
+    def btc_priority(m):
+        q = m.get("question", "").lower()
+        btc_score = 2 if ("bitcoin" in q or "btc" in q) else (1 if "eth" in q or "ethereum" in q else 0)
+        # short-date bonus
+        try:
+            end_dt = datetime.fromisoformat(m.get("end_date","").replace("Z",""))
+            hours_left = max(0, (end_dt - datetime.utcnow()).total_seconds() / 3600)
+            time_bonus = 2 if hours_left <= 24 else (1 if hours_left <= 168 else 0)
+        except Exception:
+            time_bonus = 0
+        return (btc_score + time_bonus, m.get("ev", 0))
+
+    btc_markets.sort(key=btc_priority, reverse=True)
+
+    placed = 0
+    for m in btc_markets:
+        if placed >= BTC_BET_MAX_PER_CYCLE: break
+        if len(active_trades) >= MAX_ACTIVE_TRADES: break
+        size = round(kelly_size(m["confidence"], budget) * sm, 2)
+        print(f"[BTC-BET] Targeting: {m.get('question','')[:60]}  ev={m.get('ev',0):+.3f}  size=${size:.2f}")
+        ok, msg, oid = place_real_trade(m, size)
+        if ok:
+            placed += 1
+        time.sleep(0.5)
+
+    if placed == 0:
+        print("[BTC-BET] No BTC bet placed this cycle (all rejected by risk/wallet checks)")
+
 # ══════════════════════════════════════════════════════════════════
 #  MAIN TRADING LOOP
 # ══════════════════════════════════════════════════════════════════
@@ -671,6 +733,8 @@ def trading_loop():
     print(f"  HIGH_VALUE: {HV_MIN_CONF:.0%}–{HV_MAX_CONF:.0%} | CORE: {CORE_MIN_CONF:.0%}–{CORE_MAX_CONF:.0%} | ARB")
     print(f"  Kelly: {KELLY_FRACTION:.0%} | Max bet: ${MAX_BET} | Max positions: {MAX_ACTIVE_TRADES}")
     print(f"  Daily loss limit: ${MAX_DAILY_LOSS} | Ruin stop: <{RUIN_THRESHOLD:.0%} budget")
+    print(f"  Main scan: every {RESCAN_INTERVAL}s ({RESCAN_INTERVAL//60}min) | "
+          f"BTC bet: every {BTC_BET_INTERVAL}s ({BTC_BET_INTERVAL//60}min)")
     print("═"*62)
 
     threading.Thread(target=fetch_live_btc_worker, daemon=True).start()
@@ -698,14 +762,17 @@ def trading_loop():
         print(f"\n[BOOT] Auto-trading disabled: pUSD ${wallet_balance:.2f}, allowance ${wallet_allowance:.2f}")
 
     last_scan = time.time()
+    last_btc_bet = time.time()
     while True:
         try:
             now = time.time()
             check_open_orders()
             if now % 120 < 30:
                 get_wallet_balance()
+
+            # Main 3-min scan + auto-bets
             if now - last_scan >= RESCAN_INTERVAL:
-                print("\n[RESCAN] Refreshing markets...")
+                print(f"\n[RESCAN] Refreshing markets (every {RESCAN_INTERVAL//60} min)...")
                 live = fetch_polymarket()
                 if live:
                     live.sort(key=lambda x: x["score"], reverse=True)
@@ -714,6 +781,21 @@ def trading_loop():
                     with state_lock: snap = list(all_markets)
                     run_auto_bets(snap)
                 last_scan = now
+
+            # BTC-only 5-min auto-bet (independent cadence)
+            if client and now - last_btc_bet >= BTC_BET_INTERVAL:
+                print(f"\n[BTC-BET] Cycle (every {BTC_BET_INTERVAL//60} min)...")
+                # If we haven't scanned recently, ensure markets are fresh
+                with state_lock:
+                    if not all_markets:
+                        fresh = fetch_polymarket()
+                        if fresh:
+                            fresh.sort(key=lambda x: x["score"], reverse=True)
+                            all_markets[:] = fresh
+                    snap = list(all_markets)
+                if snap and wallet_balance >= MIN_BET and wallet_allowance >= MIN_BET:
+                    run_btc_auto_bets(snap)
+                last_btc_bet = now
 
             with state_lock:
                 wins  = sum(1 for t in trade_history if t.get("result")=="WIN")
@@ -759,6 +841,8 @@ def api_state():
             "signature_type":      SIGNATURE_TYPE,
             "signature_type_name": _signature_type_name(SIGNATURE_TYPE),
             "clob_version":        "v2",
+            "rescan_interval_sec": RESCAN_INTERVAL,
+            "btc_bet_interval_sec": BTC_BET_INTERVAL,
             "funder_address": (FUNDER_ADDRESS[:6] + "..." + FUNDER_ADDRESS[-4:]) if FUNDER_ADDRESS else "",
             "total_pnl":      total_pnl,
             "daily_pnl":      round(daily_pnl, 2),
@@ -1107,7 +1191,7 @@ async function refresh(){
     renderHis(d.history||[]);
 
     document.getElementById('sub').textContent=`${d.wallet_status==='connected'?'🟢 WALLET CONNECTED · CLOB V2':'🟡 No wallet'} · ${d.active_count} open · ${d.closed_count} closed · WR:${d.win_rate}% · ${new Date().toLocaleTimeString()}`;
-    document.getElementById('ft').textContent=`Real trades on Polymarket pUSD · CLOB V2 · ${new Date().toLocaleTimeString()}`;
+    document.getElementById('ft').textContent=`Real trades on Polymarket pUSD · CLOB V2 · scan ${(d.rescan_interval_sec||180)/60}min · BTC bet ${(d.btc_bet_interval_sec||300)/60}min · ${new Date().toLocaleTimeString()}`;
   }catch(e){
     errN++;
     document.getElementById('err').style.display='block';
